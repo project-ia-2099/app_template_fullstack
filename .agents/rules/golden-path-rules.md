@@ -23,8 +23,8 @@ description: Reglas obligatorias de Golden Path para flujo Git, Conventional Com
    - Backend en `.NET 10` Minimal APIs dividido en `Domain`, `Application`, `Infrastructure`, `Api` y `Tests` (`xUnit`).
    - Frontend en React + TypeScript con **Node.js 26 LTS** y `Vitest`.
 8. **Convención de Nombres y Lista Cerrada de Áreas (`app-<area>-<nombre>`):**
-   - **Áreas oficiales permitidas:** `contabilidad`, `rrhh`, `sistemas`, `comercial`, `almacen`. Si el usuario solicita otra área, **detente e indícale que se comunique con TI para agregarla**.
-   - Todo proyecto nuevo debe nombrarse en minúsculas (`kebab-case`, máximo 35 caracteres, regex `^app-(contabilidad|rrhh|sistemas|comercial|almacen)-[a-z0-9-]+$`) para compatibilidad directa con **Google Cloud Run**.
+   - **Áreas oficiales permitidas:** `contabilidad`, `sistemas`, `comercial`. Si el usuario solicita otra área, **detente e indícale que se comunique con TI para agregarla**.
+   - Todo proyecto nuevo debe nombrarse en minúsculas (`kebab-case`, máximo 35 caracteres, regex `^app-(contabilidad|sistemas|comercial)-[a-z0-9-]+$`) para compatibilidad directa con **Google Cloud Run**.
 9. **Base de Datos MySQL por Área + Prefijo por Aplicación (Migraciones EF Core):**
    - Todas las aplicaciones de un área comparten una BD por entorno en MySQL (`local_<area>`, `qa_<area>`, `prod_<area>`), creada al arranque con `CREATE DATABASE IF NOT EXISTS` cuando `Database.IsRelational()`.
    - Cada aplicación debe prefijar todas sus tablas con `<nombre>_` (ej. `cajachica_vales`) y configurar `MigrationsHistoryTable("__EFMigrationsHistory_<nombre>")`, aplicando migraciones con `Database.Migrate()`. **Prohibido usar `EnsureCreated()`.**

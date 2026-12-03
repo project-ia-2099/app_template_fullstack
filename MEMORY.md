@@ -10,11 +10,11 @@
   - **Frontend:** React + TypeScript + Vite + Vitest sobre **Node.js 26 LTS**.
   - **Backend:** C# `.NET 10` (`net10.0`) Minimal APIs + Entity Framework Core + `xUnit` en **Clean Architecture** (`Domain`, `Application`, `Infrastructure`, `Api`, `Tests`).
   - **Base de Datos (MySQL — 1 BD por Área y Entorno + Prefijo por App):**
-    - **Áreas oficiales permitidas:** `contabilidad`, `rrhh`, `sistemas`, `comercial`, `almacen` (cualquier otra área debe solicitarse a TI).
+    - **Áreas oficiales permitidas:** `contabilidad`, `sistemas`, `comercial` (cualquier otra área debe solicitarse a TI).
     - **Local:** MySQL local (`local_<area>`, configurada una sola vez en `ConnectionStrings__DefaultConnection`).
     - **QA (GCP Cloud SQL):** `qa_<area>` usando cadena base desde **GCP Secret Manager** (`db-connection-string-qa:latest`) y `ASPNETCORE_ENVIRONMENT=QA`.
-    - **Producción (GCP Cloud SQL):** `prod_<area>` usando cadena base desde **GCP Secret Manager** (`db-connection-string-prod:latest`) y `ASPNETCORE_ENVIRONMENT=Production` (con aprobación de `888Leonidas888`).
-  - **Despliegue:** GitHub Actions hacia **Google Cloud Run** (`qa` automático y `production` protegido con aprobación obligatoria de `888Leonidas888`).
+    - **Producción (GCP Cloud SQL):** `prod_<area>` usando cadena base desde **GCP Secret Manager** (`db-connection-string-prod:latest`) y `ASPNETCORE_ENVIRONMENT=Production` (pase manual por `svc-deploy-stn`).
+  - **Despliegue:** GitHub Actions hacia **Google Cloud Run** (`qa` automático y `production` mediante `workflow_dispatch` de `svc-deploy-stn` promoviendo digests inmutables de QA).
 
 ---
 
@@ -52,4 +52,5 @@
 - [x] **Tarea 18:** Agregar regla obligatoria de **Comunicación Coloquial (Cero Tecnicismos)** al usuario final en `AGENTS.md`, `golden-path-rules.md` y la skill global `init-vicoder-project`.
 - [x] **Tarea 19:** Documentar en `README.md` la **Secuencia Oficial del Flujo** (con advertencia sobre autoaprobación de PR en GitHub Free) y estandarizar en `scaffold-clean-fullstack`, `AGENTS.md` y `golden-path-rules.md` la combinación armónica de colores pastel + formato/tamaños fijos de barra de títulos y secciones.
 - [x] **Tarea 20:** Agregar `.github/pull_request_template.md` con el checklist maestro del Golden Path para auditoría automática en cada Pull Request.
+- [x] **Tarea 21:** Migrar plantilla y pipeline CI/CD al entorno privado corporativo (`proyectos-ia-stn`): restringir áreas activas a `contabilidad`, `sistemas` y `comercial`; migrar `ci-cd.yml` a `vars.GCP_*`, Gitleaks CLI en Docker, acciones `@v6`/`@v7`/`@v3`, protección anti auto-despliegue de la plantilla, QA automático con `--allow-unauthenticated` + CORS y promoción inmutable por digest `@sha256` hacia PROD (`workflow_dispatch` 1 clic con `svc-deploy-stn`).
 

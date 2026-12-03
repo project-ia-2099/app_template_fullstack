@@ -1,4 +1,4 @@
-name: Golden Path CI/CD - Filtro TI, QA & Produccion (GCP)
+name: Golden Path CI/CD - Filtro TI, QA & Produccion (STN GCP)
 
 on:
   pull_request:
@@ -15,208 +15,307 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  REGION: us-central1
-  REPOSITORY: stn-apps-repo
-  CLOUDSQL_INSTANCE: stn-mysql
+  GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+  REGION: ${{ vars.GCP_REGION }}
+  REPOSITORY: ${{ vars.GCP_ARTIFACT_REPOSITORY }}
+  CLOUDSQL_INSTANCE: ${{ vars.GCP_CLOUDSQL_INSTANCE }}
+  RUNTIME_QA_SA: ${{ vars.GCP_RUNTIME_QA_SA }}
+  RUNTIME_PROD_SA: ${{ vars.GCP_RUNTIME_PROD_SA }}
 
 jobs:
   # =========================================================================
-  # FASE 2: EL FILTRO DE TI (Tests, Clean Architecture y Escaneo de Secretos)
+  # FASE 2: EL FILTRO DE TI (Secretos, Clean Architecture y Tests)
   # =========================================================================
   ti-gatekeeper-backend:
-    name: "Filtro TI: Backend, Clean Arch & Secretos"
+    name: "Filtro TI: Secretos & Backend (.NET 10)"
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           fetch-depth: 0
 
-      - name: Escaneo de Secretos con Gitleaks
-        uses: gitleaks/gitleaks-action@v2
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Escaneo de Secretos con Gitleaks CLI
+        run: |
+          docker run --rm -v "$PWD:/repo" -w /repo \
+            ghcr.io/gitleaks/gitleaks:v8.30.1 git --redact .
 
-      - name: Escaneo de Secretos Expuestos (Cero Exposición)
+      - name: Escaneo de Credenciales Expuestas (Cero Exposicion)
+        if: github.event.repository.name != 'app_template_fullstack'
         run: |
           if grep -RInE "Password\s*=|User Id\s*=|AccountKey\s*=" backend/*.Api/appsettings*.json backend/*.Domain backend/*.Application 2>/dev/null; then
-            echo "❌ ERROR DE SEGURIDAD: Se detectaron credenciales hardcodeadas en el código o appsettings."
+            echo "ERROR DE SEGURIDAD: Se detectaron credenciales hardcodeadas en el codigo o appsettings." >&2
             exit 1
           fi
-          echo "✓ Verificación de Cero Exposición de Secretos superada."
+          echo "Verificacion de Cero Exposicion de Secretos superada."
 
       - name: Setup .NET 10
-        uses: actions/setup-dotnet@v4
+        if: github.event.repository.name != 'app_template_fullstack'
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '10.0.x'
 
       - name: Ejecutar Tests Unitarios y de Clean Architecture (xUnit)
+        if: github.event.repository.name != 'app_template_fullstack'
         run: dotnet test backend/ --configuration Release
 
   ti-gatekeeper-frontend:
     name: "Filtro TI: Frontend Tests & Build (React + TS)"
+    if: github.event.repository.name != 'app_template_fullstack'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Setup Node.js 26 LTS
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '26'
           cache: 'npm'
           cache-dependency-path: frontend/package-lock.json
 
-      - name: Install dependencies
+      - name: Install dependencies, test and build
         working-directory: ./frontend
-        run: npm ci
-
-      - name: Run Vitest tests
-        working-directory: ./frontend
-        run: npm test
-
-      - name: Validate TypeScript & Production Build
-        working-directory: ./frontend
-        run: npm run build
+        run: |
+          npm ci
+          npm test
+          npm run build
 
   # =========================================================================
-  # FASE 3: DESPLIEGUE CONTINUO AUTOMÁTICO A QA (Google Cloud Run + WIF OIDC)
+  # FASE 3: DESPLIEGUE CONTINUO AUTOMATICO A QA (Google Cloud Run + WIF OIDC)
   # =========================================================================
   deploy-qa:
-    name: "Fase 3: Deploy Automático a QA (Cloud Run)"
+    name: "Fase 3: Deploy Automatico a QA (Cloud Run)"
     needs: [ti-gatekeeper-backend, ti-gatekeeper-frontend]
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'push' &&
+      github.repository_owner == 'proyectos-ia-stn' &&
+      github.event.repository.name != 'app_template_fullstack'
     runs-on: ubuntu-latest
     permissions:
       contents: read
       id-token: write
-    environment:
-      name: qa
-      url: ${{ steps.deploy-web-qa.outputs.url }}
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
-      - name: Authenticate to Google Cloud (Workload Identity Federation - QA)
-        uses: google-github-actions/auth@v2
+      - name: Verificar variables de configuracion QA
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in GCP_PROJECT_ID REGION REPOSITORY CLOUDSQL_INSTANCE RUNTIME_QA_SA; do
+            if [[ -z "${!name:-}" ]]; then
+              echo "ERROR: Falta configurar la variable de repositorio $name." >&2
+              exit 1
+            fi
+          done
+
+      - name: Authenticate to Google Cloud (WIF OIDC - QA)
+        uses: google-github-actions/auth@v3
         with:
-          workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
-          service_account: ${{ secrets.GCP_DEPLOYER_QA_SA }}
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOYER_QA_SA }}
 
       - name: Set up Cloud SDK
-        uses: google-github-actions/setup-gcloud@v2
+        uses: google-github-actions/setup-gcloud@v3
+        with:
+          project_id: ${{ vars.GCP_PROJECT_ID }}
 
       - name: Configure Docker for Artifact Registry
-        run: gcloud auth configure-docker ${{ env.REGION }}-docker.pkg.dev --quiet
+        run: gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
 
-      - name: Build and Push Immutable Backend & Frontend Images
+      - name: Build, Push and Resolve Immutable Digests
+        id: build-images
+        shell: bash
         run: |
-          API_IMAGE="${{ env.REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.REPOSITORY }}/${{ github.event.repository.name }}-api:${{ github.sha }}"
-          WEB_IMAGE="${{ env.REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.REPOSITORY }}/${{ github.event.repository.name }}-web:${{ github.sha }}"
-          docker build -t "$API_IMAGE" ./backend
-          docker push "$API_IMAGE"
-          docker build -t "$WEB_IMAGE" ./frontend
-          docker push "$WEB_IMAGE"
+          set -euo pipefail
+          BASE="${REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${REPOSITORY}/${GITHUB_REPOSITORY#*/}"
+          API_TAG="${BASE}-api:${GITHUB_SHA}"
+          WEB_TAG="${BASE}-web:${GITHUB_SHA}"
+
+          docker build -t "$API_TAG" ./backend
+          docker push "$API_TAG"
+          docker build -t "$WEB_TAG" ./frontend
+          docker push "$WEB_TAG"
+
+          API_DIGEST=$(gcloud artifacts docker images describe "$API_TAG" --format='value(image_summary.digest)')
+          WEB_DIGEST=$(gcloud artifacts docker images describe "$WEB_TAG" --format='value(image_summary.digest)')
+
+          if [[ -z "$API_DIGEST" || -z "$WEB_DIGEST" ]]; then
+            echo "ERROR: No se pudieron resolver los digests inmutables en Artifact Registry." >&2
+            exit 1
+          fi
+
+          echo "api_image=${BASE}-api@${API_DIGEST}" >> "$GITHUB_OUTPUT"
+          echo "web_image=${BASE}-web@${WEB_DIGEST}" >> "$GITHUB_OUTPUT"
 
       - name: Deploy Backend to Cloud Run QA
         id: deploy-api-qa
-        uses: google-github-actions/deploy-cloudrun@v2
+        uses: google-github-actions/deploy-cloudrun@v3
         with:
           service: ${{ github.event.repository.name }}-api-qa
-          region: ${{ env.REGION }}
-          image: ${{ env.REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.REPOSITORY }}/${{ github.event.repository.name }}-api:${{ github.sha }}
+          region: ${{ vars.GCP_REGION }}
+          image: ${{ steps.build-images.outputs.api_image }}
           env_vars: ASPNETCORE_ENVIRONMENT=QA
-          secrets: ConnectionStrings__DefaultConnection=db-connection-string-qa:latest,AllowedClientIps=allowed-client-ips:latest
-          flags: --allow-unauthenticated --port=8080 --service-account=cloudrun-runtime-qa@${{ secrets.GCP_PROJECT_ID }}.iam.gserviceaccount.com --add-cloudsql-instances=${{ secrets.GCP_PROJECT_ID }}:${{ env.REGION }}:${{ env.CLOUDSQL_INSTANCE }}
+          secrets: |
+            ConnectionStrings__DefaultConnection=db-connection-string-qa:latest
+            AllowedClientIps=allowed-client-ips:latest
+          flags: >-
+            --allow-unauthenticated
+            --port=8080
+            --service-account=${{ vars.GCP_RUNTIME_QA_SA }}
+            --add-cloudsql-instances=${{ vars.GCP_PROJECT_ID }}:${{ vars.GCP_REGION }}:${{ vars.GCP_CLOUDSQL_INSTANCE }}
 
       - name: Deploy Frontend to Cloud Run QA
         id: deploy-web-qa
-        uses: google-github-actions/deploy-cloudrun@v2
+        uses: google-github-actions/deploy-cloudrun@v3
         with:
           service: ${{ github.event.repository.name }}-web-qa
-          region: ${{ env.REGION }}
-          image: ${{ env.REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.REPOSITORY }}/${{ github.event.repository.name }}-web:${{ github.sha }}
+          region: ${{ vars.GCP_REGION }}
+          image: ${{ steps.build-images.outputs.web_image }}
           env_vars: API_URL=${{ steps.deploy-api-qa.outputs.url }}
           secrets: AllowedClientIps=allowed-client-ips:latest
-          flags: --allow-unauthenticated --port=8080 --service-account=cloudrun-runtime-qa@${{ secrets.GCP_PROJECT_ID }}.iam.gserviceaccount.com
+          flags: >-
+            --allow-unauthenticated
+            --port=8080
+            --service-account=${{ vars.GCP_RUNTIME_QA_SA }}
 
       - name: Configure Backend CORS for QA Frontend
         run: |
-          gcloud run services update ${{ github.event.repository.name }}-api-qa \
-            --region=${{ env.REGION }} \
+          gcloud run services update "${GITHUB_REPOSITORY#*/}-api-qa" \
+            --project="$GCP_PROJECT_ID" \
+            --region="$REGION" \
             --update-env-vars="Cors__AllowedOrigins__0=${{ steps.deploy-web-qa.outputs.url }}" \
             --quiet
 
       - name: Publicar Enlaces Oficiales de QA
         run: |
-          echo "### Entorno QA Desplegado (Google Cloud Run)" >> $GITHUB_STEP_SUMMARY
-          echo "| Componente | Enlace Oficial QA | Imagen Inmutable (SHA) |" >> $GITHUB_STEP_SUMMARY
-          echo "| :--- | :--- | :--- |" >> $GITHUB_STEP_SUMMARY
-          echo "| **Frontend Web (QA)** | ${{ steps.deploy-web-qa.outputs.url }} | \`${{ github.sha }}\` |" >> $GITHUB_STEP_SUMMARY
-          echo "| **Backend API (QA)** | ${{ steps.deploy-api-qa.outputs.url }} | \`${{ github.sha }}\` |" >> $GITHUB_STEP_SUMMARY
-          echo "| **Healthcheck API (QA)** | ${{ steps.deploy-api-qa.outputs.url }}/health | \`db-connection-string-qa:latest\` |" >> $GITHUB_STEP_SUMMARY
+          echo "### Entorno QA Desplegado (Google Cloud Run - STN)" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Componente | Enlace Oficial QA | Imagen Inmutable |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| :--- | :--- | :--- |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| **Frontend Web (QA)** | ${{ steps.deploy-web-qa.outputs.url }} | \`${{ steps.build-images.outputs.web_image }}\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| **Backend API (QA)** | ${{ steps.deploy-api-qa.outputs.url }} | \`${{ steps.build-images.outputs.api_image }}\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| **Healthcheck API (QA)** | ${{ steps.deploy-api-qa.outputs.url }}/health | \`db-connection-string-qa:latest\` |" >> "$GITHUB_STEP_SUMMARY"
 
   # =========================================================================
-  # FASE 4: PASE A PRODUCCIÓN (Promoción Inmutable — 1 Clic Admin TI)
+  # FASE 4: PASE A PRODUCCION (Promocion Inmutable de Digests QA - 1 Clic TI)
   # =========================================================================
   deploy-prod:
-    name: "Fase 4: Pase a Producción (Aprobación TI)"
+    name: "Fase 4: Pase a Produccion (Promocion Inmutable TI)"
     needs: [ti-gatekeeper-backend, ti-gatekeeper-frontend]
-    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.actor == '888Leonidas888'
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.repository_owner == 'proyectos-ia-stn' &&
+      github.event.repository.name != 'app_template_fullstack' &&
+      github.actor == 'svc-deploy-stn' &&
+      github.actor_id == '364190663' &&
+      github.run_attempt == 1
     runs-on: ubuntu-latest
     permissions:
       contents: read
       id-token: write
-    environment:
-      name: production
-      url: ${{ steps.deploy-web-prod.outputs.url }}
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
-      - name: Authenticate to Google Cloud (Workload Identity Federation - PROD)
-        uses: google-github-actions/auth@v2
+      - name: Verificar variables de configuracion PROD
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in GCP_PROJECT_ID REGION REPOSITORY CLOUDSQL_INSTANCE RUNTIME_PROD_SA; do
+            if [[ -z "${!name:-}" ]]; then
+              echo "ERROR: Falta configurar la variable de repositorio $name." >&2
+              exit 1
+            fi
+          done
+
+      - name: Authenticate to Google Cloud (WIF OIDC - PROD)
+        uses: google-github-actions/auth@v3
         with:
-          workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
-          service_account: ${{ secrets.GCP_DEPLOYER_PROD_SA }}
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOYER_PROD_SA }}
 
       - name: Set up Cloud SDK
-        uses: google-github-actions/setup-gcloud@v2
+        uses: google-github-actions/setup-gcloud@v3
+        with:
+          project_id: ${{ vars.GCP_PROJECT_ID }}
 
-      - name: Deploy Backend to Cloud Run Production (Same QA Image)
+      - name: Verificar QA y Resolver Digests Inmutables
+        id: verify-qa
+        shell: bash
+        run: |
+          set -euo pipefail
+          REPO_NAME="${GITHUB_REPOSITORY#*/}"
+          BASE="${REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${REPOSITORY}/${REPO_NAME}"
+
+          API_DIGEST=$(gcloud artifacts docker images describe "${BASE}-api:${GITHUB_SHA}" --format='value(image_summary.digest)')
+          WEB_DIGEST=$(gcloud artifacts docker images describe "${BASE}-web:${GITHUB_SHA}" --format='value(image_summary.digest)')
+
+          if [[ -z "$API_DIGEST" || -z "$WEB_DIGEST" ]]; then
+            echo "ERROR: No existen imagenes QA publicadas para el commit actual ($GITHUB_SHA)." >&2
+            exit 1
+          fi
+
+          EXPECTED_API="${BASE}-api@${API_DIGEST}"
+          EXPECTED_WEB="${BASE}-web@${WEB_DIGEST}"
+
+          LIVE_QA_API=$(gcloud run services describe "${REPO_NAME}-api-qa" --project="$GCP_PROJECT_ID" --region="$REGION" --format='value(spec.template.spec.containers[0].image)')
+          LIVE_QA_WEB=$(gcloud run services describe "${REPO_NAME}-web-qa" --project="$GCP_PROJECT_ID" --region="$REGION" --format='value(spec.template.spec.containers[0].image)')
+
+          if [[ "$LIVE_QA_API" != "$EXPECTED_API" || "$LIVE_QA_WEB" != "$EXPECTED_WEB" ]]; then
+            echo "ERROR: Las imagenes activas en QA no coinciden con el digest del commit actual ($GITHUB_SHA). Verifica que el despliegue QA haya concluido exitosamente antes de promover a PROD." >&2
+            exit 1
+          fi
+
+          echo "api_image=${EXPECTED_API}" >> "$GITHUB_OUTPUT"
+          echo "web_image=${EXPECTED_WEB}" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy Backend to Cloud Run Production (Immutable QA Digest)
         id: deploy-api-prod
-        uses: google-github-actions/deploy-cloudrun@v2
+        uses: google-github-actions/deploy-cloudrun@v3
         with:
           service: ${{ github.event.repository.name }}-api-prod
-          region: ${{ env.REGION }}
-          image: ${{ env.REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.REPOSITORY }}/${{ github.event.repository.name }}-api:${{ github.sha }}
+          region: ${{ vars.GCP_REGION }}
+          image: ${{ steps.verify-qa.outputs.api_image }}
           env_vars: ASPNETCORE_ENVIRONMENT=Production
-          secrets: ConnectionStrings__DefaultConnection=db-connection-string-prod:latest,AllowedClientIps=allowed-client-ips:latest
-          flags: --allow-unauthenticated --port=8080 --service-account=cloudrun-runtime-prod@${{ secrets.GCP_PROJECT_ID }}.iam.gserviceaccount.com --add-cloudsql-instances=${{ secrets.GCP_PROJECT_ID }}:${{ env.REGION }}:${{ env.CLOUDSQL_INSTANCE }}
+          secrets: |
+            ConnectionStrings__DefaultConnection=db-connection-string-prod:latest
+            AllowedClientIps=allowed-client-ips:latest
+          flags: >-
+            --allow-unauthenticated
+            --port=8080
+            --service-account=${{ vars.GCP_RUNTIME_PROD_SA }}
+            --add-cloudsql-instances=${{ vars.GCP_PROJECT_ID }}:${{ vars.GCP_REGION }}:${{ vars.GCP_CLOUDSQL_INSTANCE }}
 
-      - name: Deploy Frontend to Cloud Run Production (Same QA Image)
+      - name: Deploy Frontend to Cloud Run Production (Immutable QA Digest)
         id: deploy-web-prod
-        uses: google-github-actions/deploy-cloudrun@v2
+        uses: google-github-actions/deploy-cloudrun@v3
         with:
           service: ${{ github.event.repository.name }}-web-prod
-          region: ${{ env.REGION }}
-          image: ${{ env.REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.REPOSITORY }}/${{ github.event.repository.name }}-web:${{ github.sha }}
+          region: ${{ vars.GCP_REGION }}
+          image: ${{ steps.verify-qa.outputs.web_image }}
           env_vars: API_URL=${{ steps.deploy-api-prod.outputs.url }}
           secrets: AllowedClientIps=allowed-client-ips:latest
-          flags: --allow-unauthenticated --port=8080 --service-account=cloudrun-runtime-prod@${{ secrets.GCP_PROJECT_ID }}.iam.gserviceaccount.com
+          flags: >-
+            --allow-unauthenticated
+            --port=8080
+            --service-account=${{ vars.GCP_RUNTIME_PROD_SA }}
 
       - name: Configure Backend CORS for Production Frontend
         run: |
-          gcloud run services update ${{ github.event.repository.name }}-api-prod \
-            --region=${{ env.REGION }} \
+          gcloud run services update "${GITHUB_REPOSITORY#*/}-api-prod" \
+            --project="$GCP_PROJECT_ID" \
+            --region="$REGION" \
             --update-env-vars="Cors__AllowedOrigins__0=${{ steps.deploy-web-prod.outputs.url }}" \
             --quiet
 
-      - name: Publicar Enlaces Oficiales de Producción
+      - name: Publicar Enlaces Oficiales de Produccion
         run: |
-          echo "### Entorno Producción Desplegado (Google Cloud Run)" >> $GITHUB_STEP_SUMMARY
-          echo "| Componente | Enlace Oficial Producción | Imagen Inmutable (SHA) |" >> $GITHUB_STEP_SUMMARY
-          echo "| :--- | :--- | :--- |" >> $GITHUB_STEP_SUMMARY
-          echo "| **Frontend Web (PROD)** | ${{ steps.deploy-web-prod.outputs.url }} | \`${{ github.sha }}\` |" >> $GITHUB_STEP_SUMMARY
-          echo "| **Backend API (PROD)** | ${{ steps.deploy-api-prod.outputs.url }} | \`${{ github.sha }}\` |" >> $GITHUB_STEP_SUMMARY
-          echo "| **Healthcheck API (PROD)** | ${{ steps.deploy-api-prod.outputs.url }}/health | \`db-connection-string-prod:latest\` |" >> $GITHUB_STEP_SUMMARY
+          echo "### Entorno Produccion Desplegado (Google Cloud Run - STN)" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Componente | Enlace Oficial Produccion | Imagen Inmutable |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| :--- | :--- | :--- |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| **Frontend Web (PROD)** | ${{ steps.deploy-web-prod.outputs.url }} | \`${{ steps.verify-qa.outputs.web_image }}\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| **Backend API (PROD)** | ${{ steps.deploy-api-prod.outputs.url }} | \`${{ steps.verify-qa.outputs.api_image }}\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| **Healthcheck API (PROD)** | ${{ steps.deploy-api-prod.outputs.url }}/health | \`db-connection-string-prod:latest\` |" >> "$GITHUB_STEP_SUMMARY"

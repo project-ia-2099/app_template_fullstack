@@ -60,9 +60,5 @@ Usa este skill siempre que vayas a iniciar una tarea en Git o entregar cambios h
 ## 5. Post-Merge: Entrega Automática de Enlaces Oficiales de QA y Producción
 Cuando el usuario ordene explícitamente fusionar el PR a `main` (`gh pr merge <id> --merge --delete-branch`) o solicite conocer los enlaces de despliegue:
 1. Monitorea la ejecución del workflow en `main` con `gh run list --limit 1` / `gh run watch`.
-2. Apenas concluya el job `deploy-qa` (y `deploy-prod` tras la aprobación del Revisor de TI `888Leonidas888`), consulta y entrega al usuario en el chat la tabla con los **Enlaces Oficiales en Google Cloud Run**:
-   ```powershell
-   gcloud run services list --region=us-central1 --filter="metadata.name~<nombre-repo>" --format="table(metadata.name,status.url)"
-   ```
-   *(También quedan publicados automáticamente en la pestaña **Deployments** del repositorio en GitHub y en el **Job Summary** de la corrida de GitHub Actions).*
+2. Apenas concluya el job `deploy-qa` (y `deploy-prod` tras el pase manual de TI vía `svc-deploy-stn`), consulta el resumen de la corrida en GitHub Actions (`gh run view`) y entrega al usuario en el chat la tabla con los **Enlaces Oficiales** publicados en `$GITHUB_STEP_SUMMARY` *(no se requiere `gcloud` en la estación local)*.
 

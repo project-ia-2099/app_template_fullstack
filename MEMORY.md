@@ -54,3 +54,8 @@
 - [x] **Tarea 20:** Agregar `.github/pull_request_template.md` con el checklist maestro del Golden Path para auditoría automática en cada Pull Request.
 - [x] **Tarea 21:** Migrar plantilla y pipeline CI/CD al entorno privado corporativo (`proyectos-ia-stn`): restringir áreas activas a `contabilidad`, `sistemas` y `comercial`; migrar `ci-cd.yml` a `vars.GCP_*`, Gitleaks CLI en Docker, acciones `@v6`/`@v7`/`@v3`, protección anti auto-despliegue de la plantilla, QA automático con `--allow-unauthenticated` + CORS y promoción inmutable por digest `@sha256` hacia PROD (`workflow_dispatch` 1 clic con `svc-deploy-stn`).
 
+### Presentación para gerencia
+
+- [x] Preparar las versiones Mermaid y HTML del flujo guiado con IA en la rama `docs/presentacion-gerencia`. Se verificó el diagrama y la vista HTML en escritorio y móvil.
+- [x] Reforzar la propuesta para gerencia en ambas versiones. Las áreas crean sus propias apps con IA siguiendo el estándar de TI, con revisión de código por un agente y despliegues automáticos en el entorno corporativo. Se verificaron ambas versiones y el diseño adaptable.
+
